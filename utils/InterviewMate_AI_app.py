@@ -1229,7 +1229,9 @@ with st.sidebar:
     st.markdown("</div>", unsafe_allow_html=True)
 
     if st.session_state.get("pending_page"):
-        st.session_state.main_menu = st.session_state.pop("pending_page")
+        target_page = st.session_state.pop("pending_page")
+        st.session_state.main_menu = target_page
+        st.session_state["browser_page_binding"] = target_page
 
     menu_items = [
         ("Dashboard", ":material/dashboard:"),
@@ -1240,10 +1242,40 @@ with st.sidebar:
         ("Settings", ":material/settings:"),
     ]
 
+    menu_labels = [item[0] for item in menu_items]
+
+    # Hidden widget keeps browser URL history synchronized
+    st.session_state.setdefault(
+        "browser_page_binding",
+        st.session_state.main_menu
+    )
+
+    st.markdown(
+        "<style>div.st-key-browser_history_binding"
+        "{display:none !important;}</style>",
+        unsafe_allow_html=True
+    )
+
+    with st.container(key="browser_history_binding"):
+        st.radio(
+            "Browser page",
+            menu_labels,
+            key="browser_page_binding",
+            label_visibility="collapsed",
+            bind="query-params",
+        )
+
+    # Restore page selected by browser Back / Forward
+    browser_page = st.session_state.get("browser_page_binding")
+
+    if browser_page in menu_labels:
+        st.session_state.main_menu = browser_page
+
     st.caption(T["MAIN MENU"])
 
     for menu_label, menu_icon in menu_items:
         display_label = T.get(menu_label, menu_label)
+
         if st.button(
             display_label,
             key=f"navigation_{menu_label}",
@@ -1251,10 +1283,29 @@ with st.sidebar:
             use_container_width=True,
             type="primary" if st.session_state.main_menu == menu_label else "secondary",
         ):
+            st.session_state["browser_page_binding"] = menu_label
             st.session_state.main_menu = menu_label
             st.rerun()
 
     page = st.session_state.main_menu
+
+# App Internal Back Button
+page_history = st.session_state.setdefault("page_history", [])
+
+back_col, empty_col = st.columns([1, 5])
+
+with back_col:
+    if st.button(
+        "← Back",
+        key="app_internal_back_button",
+        use_container_width=True,
+        disabled=not page_history
+    ):
+        previous_page = page_history.pop()
+        st.session_state.main_menu = previous_page
+        st.rerun()
+
+st.divider()
 
     st.divider()
     st.markdown(f"### {T['Categories']}")
