@@ -624,9 +624,9 @@ if (
                 "Could not verify reset link. Please request a new link."
             )
 
-    except Exception:
+    except Exception as error:
         st.session_state.recovery_error = (
-            "Password reset link is invalid or expired. Please request a new link."
+            f"Recovery verification failed: {type(error).__name__}: {error}"
         )
 
     st.session_state.recovery_code_processed = True
