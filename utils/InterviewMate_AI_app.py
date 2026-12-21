@@ -590,15 +590,27 @@ def auth_option_label(value):
 
 if (
     not st.session_state.logged_in
-    and st.query_params.get("code")
+    and (
+        st.query_params.get("token_hash")
+        or st.query_params.get("code")
+    )
     and not st.session_state.recovery_code_processed
 ):
-    recovery_code = st.query_params.get("code")
-
     try:
-        recovery_response = supabase.auth.exchange_code_for_session(
-            {"auth_code": recovery_code}
-        )
+        recovery_token_hash = st.query_params.get("token_hash")
+        recovery_type = st.query_params.get("type")
+
+        if recovery_token_hash and recovery_type == "recovery":
+            recovery_response = supabase.auth.verify_otp({
+                "token_hash": recovery_token_hash,
+                "type": "recovery"
+            })
+        elif st.query_params.get("code"):
+            recovery_response = supabase.auth.exchange_code_for_session({
+                "auth_code": st.query_params.get("code")
+            })
+        else:
+            raise ValueError("Invalid password recovery link.")
 
         if recovery_response.session:
             st.session_state.recovery_mode = True
@@ -612,9 +624,9 @@ if (
                 "Could not verify reset link. Please request a new link."
             )
 
-    except Exception as error:
+    except Exception:
         st.session_state.recovery_error = (
-            f"Password reset link could not be verified: {error}"
+            "Password reset link is invalid or expired. Please request a new link."
         )
 
     st.session_state.recovery_code_processed = True
