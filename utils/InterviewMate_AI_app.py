@@ -121,6 +121,10 @@ defaults = {
     "setting_notifications": True,
     "setting_vibrate": False,
     "setting_flash": False,
+    "recovery_mode": False,
+    "recovery_email": "",
+    "recovery_error": "",
+    "recovery_code_processed": False,
 }
 
 for key, value in defaults.items():
@@ -584,6 +588,42 @@ def auth_option_label(value):
     return labels.get(value, value)
 
 
+if (
+    not st.session_state.logged_in
+    and st.query_params.get("code")
+    and not st.session_state.recovery_code_processed
+):
+    recovery_code = st.query_params.get("code")
+
+    try:
+        recovery_response = supabase.auth.exchange_code_for_session(
+            {"auth_code": recovery_code}
+        )
+
+        if recovery_response.session:
+            st.session_state.recovery_mode = True
+            st.session_state.recovery_email = (
+                recovery_response.user.email
+                if recovery_response.user else ""
+            )
+            st.session_state.auth_page = "Reset Password"
+        else:
+            st.session_state.recovery_error = (
+                "Could not verify reset link. Please request a new link."
+            )
+
+    except Exception as error:
+        st.session_state.recovery_error = (
+            f"Password reset link could not be verified: {error}"
+        )
+
+    st.session_state.recovery_code_processed = True
+    st.query_params.clear()
+    st.rerun()
+
+if st.session_state.get("recovery_error"):
+    st.error(st.session_state.recovery_error)
+
 if not st.session_state.logged_in:
     st.title("InterviewMate AI")
     st.caption(AUTH_T["tagline"])
@@ -600,6 +640,10 @@ if not st.session_state.logged_in:
                 email = st.text_input(AUTH_T["email"])
                 password = st.text_input(AUTH_T["password"], type="password")
                 login_submitted = st.form_submit_button(AUTH_T["login_button"])
+
+            if st.button("Forgot Password?", key="forgot_password_link"):
+                st.session_state.auth_page = "Forgot Password"
+                st.rerun()
 
             if login_submitted:
                 if not email.strip() or not password:
@@ -634,6 +678,67 @@ if not st.session_state.logged_in:
                 ):
                     st.session_state.auth_page = "Register"
                     st.rerun()
+
+        elif st.session_state.auth_page == "Forgot Password":
+            st.header("Reset Your Password")
+            st.write("Enter your registered email address.")
+
+            with st.form("forgot_password_form"):
+                reset_email = st.text_input("Registered Email Address")
+                reset_submitted = st.form_submit_button("Send Reset Link")
+
+            if reset_submitted:
+                if not reset_email.strip():
+                    st.error("Please enter your registered email address.")
+                else:
+                    try:
+                        supabase.auth.reset_password_for_email(
+                            reset_email.strip(),
+                            options={
+                                "redirect_to": "https://interviewmate-ai-kcspf7m4pz2bednysosaz3.streamlit.app/"
+                            }
+                        )
+                        st.success(
+                            "If an account exists for this email, a reset link has been sent. Please check your inbox."
+                        )
+                    except Exception as error:
+                        st.error(f"Could not send reset email: {error}")
+
+            if st.button("Back to Login", key="forgot_back_login"):
+                st.session_state.auth_page = "Login"
+                st.rerun()
+
+        elif st.session_state.auth_page == "Reset Password":
+            st.header("Create New Password")
+
+            with st.form("recovery_password_form"):
+                recovery_password = st.text_input("New Password", type="password")
+                recovery_confirm = st.text_input("Confirm New Password", type="password")
+                recovery_submitted = st.form_submit_button("Update Password")
+
+            if recovery_submitted:
+                if len(recovery_password) < 8:
+                    st.error("Password must contain at least 8 characters.")
+                elif recovery_password != recovery_confirm:
+                    st.error("Passwords do not match.")
+                else:
+                    try:
+                        supabase.auth.update_user({"password": recovery_password})
+                        supabase.auth.sign_out()
+
+                        st.session_state.auth_page = "Login"
+                        st.session_state.recovery_mode = False
+                        st.session_state.recovery_email = ""
+                        st.session_state.recovery_error = ""
+                        st.session_state.recovery_code_processed = False
+                        st.query_params.clear()
+
+                        st.success(
+                            "Password updated successfully! Please log in with your new password."
+                        )
+                        st.rerun()
+                    except Exception as error:
+                        st.error(f"Could not update password: {error}")
 
         else:
             st.header(AUTH_T["register"])
@@ -1230,8 +1335,13 @@ with st.sidebar:
 
     if st.session_state.get("pending_page"):
         target_page = st.session_state.pop("pending_page")
+        current_page = st.session_state.main_menu
+
+        if target_page != current_page:
+            history = st.session_state.setdefault("page_history", [])
+            history.append(current_page)
+
         st.session_state.main_menu = target_page
-        st.session_state["browser_page_binding"] = target_page
 
     menu_items = [
         ("Dashboard", ":material/dashboard:"),
@@ -1243,33 +1353,6 @@ with st.sidebar:
     ]
 
     menu_labels = [item[0] for item in menu_items]
-
-    # Hidden widget keeps browser URL history synchronized
-    st.session_state.setdefault(
-        "browser_page_binding",
-        st.session_state.main_menu
-    )
-
-    st.markdown(
-        "<style>div.st-key-browser_history_binding"
-        "{display:none !important;}</style>",
-        unsafe_allow_html=True
-    )
-
-    with st.container(key="browser_history_binding"):
-        st.radio(
-            "Browser page",
-            menu_labels,
-            key="browser_page_binding",
-            label_visibility="collapsed",
-            bind="query-params",
-        )
-
-    # Restore page selected by browser Back / Forward
-    browser_page = st.session_state.get("browser_page_binding")
-
-    if browser_page in menu_labels:
-        st.session_state.main_menu = browser_page
 
     st.caption(T["MAIN MENU"])
 
@@ -1283,31 +1366,16 @@ with st.sidebar:
             use_container_width=True,
             type="primary" if st.session_state.main_menu == menu_label else "secondary",
         ):
-            st.session_state["browser_page_binding"] = menu_label
+            current_page = st.session_state.main_menu
+            if current_page != menu_label:
+                history = st.session_state.setdefault("page_history", [])
+                history.append(current_page)
             st.session_state.main_menu = menu_label
             st.rerun()
 
     page = st.session_state.main_menu
 
-# App Internal Back Button
-page_history = st.session_state.setdefault("page_history", [])
 
-back_col, empty_col = st.columns([1, 5])
-
-with back_col:
-    if st.button(
-        "← Back",
-        key="app_internal_back_button",
-        use_container_width=True,
-        disabled=not page_history
-    ):
-        previous_page = page_history.pop()
-        st.session_state.main_menu = previous_page
-        st.rerun()
-
-st.divider()
-
-    st.divider()
     st.markdown(f"### {T['Categories']}")
     first_category_group = [
         "Python", "Machine Learning", "Generative AI", "Data Structures", "HR Questions"
@@ -1378,6 +1446,22 @@ st.divider()
 
 
 # --------------------------------------------------
+# Main app arrow navigation
+page_history = st.session_state.setdefault("page_history", [])
+
+if st.button(
+    " ",
+    key="app_internal_back_arrow",
+    icon=":material/arrow_back:",
+    help="Go to previous page",
+    type="tertiary",
+    width="content",
+    disabled=not page_history,
+):
+    previous_page = page_history.pop()
+    st.session_state.main_menu = previous_page
+    st.rerun()
+
 # MY PROFILE
 # --------------------------------------------------
 if page == "My Profile":
